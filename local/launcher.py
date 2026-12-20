@@ -38,7 +38,7 @@ from pathlib import Path
 from . import mod as M
 from . import paths, steam
 from .errors import LocalError
-from .versions import GameLine, line_for
+from .versions import GameLine, UnsupportedVersion, line_for
 
 DEFAULT_PORT = 18765
 DEFAULT_CONTROL_PORT = 18766
@@ -52,7 +52,7 @@ LOCK_NAME = "launcher.lock"
 @dataclass
 class Detection:
     install: steam.GameInstall
-    line: GameLine
+    line: GameLine | None
     exe: Path                      # Windows のゲーム実行ファイル
     exe_windows: str               # Windows 形式のパス（Start-Process に渡す）
     mod_state: M.ModState
@@ -72,7 +72,7 @@ class Detection:
     def to_dict(self) -> dict:
         return {
             "game": self.install.to_dict(),
-            "line": self.line.key,
+            "line": self.line.key if self.line else None,
             "exe": self.exe_windows,
             "mod": self.mod_state.to_dict(),
             "game_running": self.game_running,
@@ -202,9 +202,14 @@ def _find_launch_options(node, app_id: str, depth: int = 0):
     return None
 
 
-def detect(install: steam.GameInstall | None = None) -> Detection:
+def detect(install: steam.GameInstall | None = None, allow_unsupported: bool = False) -> Detection:
     install = install or steam.find_install()
-    line = line_for(install.version)          # 未対応版はここで断る
+    try:
+        line = line_for(install.version)      # 未対応版はここで断る（通常プレイだけは通す）
+    except UnsupportedVersion:
+        if not allow_unsupported:
+            raise
+        line = None
     exe = game_exe(install)
     problems: list[str] = []
     if not exe.is_file():
@@ -350,7 +355,8 @@ def start(mode: str, character: str = "auto", speed: float = 1.0, seed: str = ""
           autostart: bool = True, wait: bool = True, dry_run: bool = False,
           log=print) -> int:
     """ランチャーの本体。戻り値は終了コード。"""
-    d = detect()
+    # 通常プレイ（--nomods）は版に依存しないので、未対応版でも起動できる。
+    d = detect(allow_unsupported=(mode == "normal"))
     for p in d.problems:
         raise LocalError(p)
 
@@ -386,8 +392,12 @@ def _start_locked(mode, d, character, speed, seed, autostart, wait, dry_run, log
     if plan_.mode == "normal":
         if d.server_up:
             log("注意: 推論サーバが動いています（このモードでは起動しません）。止めるには --stop。")
+        # 通常プレイは Steam の「プレイ」からも元のセーブで遊べるよう、
+        # MOD フォルダごと退避し、SpireMentor の自動開始と mentor.txt も消す。
+        M.disable(d.install, log=lambda s: log(s))
         launch_game(d.install, plan_.game_args)
-        log("通常プレイで起動しました。MOD は読み込まれません。このウィンドウは閉じて構いません。")
+        log("通常プレイで起動しました。MOD は外してあります（元のプロファイルのセーブです）。"
+            "このウィンドウは閉じて構いません。")
         return 0
 
     # AI モード: ポートの持ち主を確かめる
@@ -402,6 +412,9 @@ def _start_locked(mode, d, character, speed, seed, autostart, wait, dry_run, log
                     f"ポート {port} が別のプロセスに使われています（PID {pids[0]}）。"
                     "そのプロセスは止めません。使っているアプリを終了してからやり直してください。"
                 )
+        # 通常プレイで外した MOD を戻してから、AI 用の MOD を導入する。
+        if (d.install.path / "mods.off").is_dir():
+            M.enable(d.install, log=lambda s: log(s))
         M.install(d.install, log=lambda s: log(s), allow_running=False)
         log_path = _log_path()
         argv = server_argv(plan_)
@@ -414,6 +427,7 @@ def _start_locked(mode, d, character, speed, seed, autostart, wait, dry_run, log
             wait_server(plan_, log=log)
         except LocalError:
             _stop_own(server_proc, log)
+            M.disable(d.install, log=lambda s: log(s))
             raise
         if plan_.speed != 1.0:
             control(f"speed {plan_.speed}")
@@ -423,6 +437,7 @@ def _start_locked(mode, d, character, speed, seed, autostart, wait, dry_run, log
     # 判断してサーバを止めてしまわないよう、現れるまで待つ。
     if not _wait_game_start(timeout=120.0):
         _stop_own(server_proc, log) if server_proc is not None else None
+        M.disable(d.install, log=lambda s: log(s))
         raise LocalError(
             "ゲームのプロセスが現れませんでした（Steam の状態・ログインを確認してください）。\n"
             "  Steam を起動してから、もう一度お試しください。"
@@ -443,6 +458,9 @@ def _start_locked(mode, d, character, speed, seed, autostart, wait, dry_run, log
             _stop_own(server_proc, log)
         else:
             log("推論サーバは元から動いていたので停止しません。")
+        # AI が終わったら MOD を外し、次回の通常起動・Steam 起動が元のセーブになるようにする。
+        if not game_running():
+            M.disable(d.install, log=lambda s: log(s))
     return 0
 
 
@@ -638,7 +656,7 @@ def status_text(d: Detection | None = None) -> str:
     st = control_status()
     lines = [
         f"ゲーム: {d.install.path}",
-        f"  バージョン: {d.install.version}（コード系統 {d.line.key}）",
+        f"  バージョン: {d.install.version}（コード系統 {d.line.key if d.line else '未対応版'}）",
         f"  起動ファイル: {d.exe_windows}",
         f"  MOD: {'導入済み' if d.mod_state.installed else '未導入'}"
         + (f"（ビルド時の版 {d.mod_state.built_for or '?'}）" if d.mod_state.installed else ""),

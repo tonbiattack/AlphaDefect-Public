@@ -212,18 +212,68 @@ def game_running() -> bool:
     return "SlayTheSpire2" in text
 
 
+def _clear_autostart(folder: Path) -> None:
+    """AI を自動で動かす設定を消す（MOD を外しても bot が動かないように）。"""
+    conf = folder / "SpireMentor" / "SpireMentor.conf"
+    if conf.is_file():
+        try:
+            data = json.loads(conf.read_text(encoding="utf-8"))
+            data["auto_start"] = False
+            conf.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+    flag = folder / "AlphaDefectAutopilot" / "mentor.txt"
+    try:
+        flag.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _merge_into(src: Path, dst: Path, prefer_src: bool) -> None:
+    """src の中身を dst へ移す。同名ファイルは prefer_src の側を残す。"""
+    for child in list(src.iterdir()):
+        target = dst / child.name
+        if not target.exists():
+            shutil.move(str(child), str(target))
+        elif child.is_dir() and target.is_dir():
+            _merge_into(child, target, prefer_src)
+        elif prefer_src:
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+            shutil.move(str(child), str(target))
+    shutil.rmtree(src)
+
+
 def disable(install: GameInstall, log=print) -> bool:
-    """mods フォルダを丸ごと退避して、MOD なし（元のプロファイル）で起動できるようにする。"""
+    """mods フォルダを丸ごと退避して、MOD なし（元のプロファイル）で起動できるようにする。
+
+    SpireMentor の auto_start と mentor.txt も消す。Steam の「プレイ」から
+    起動したときも bot が動かないようにするため。
+    """
     live = mods_dir(install)
     off = install.path / "mods.off"
+    if off.is_dir():
+        _clear_autostart(off)
     if not live.is_dir():
+        _clear_autostart(live)
         log("MOD フォルダはありません（すでに MOD なしの状態です）。")
         return False
-    if off.exists():
-        log("退避先 mods.off が既にあります。中身を確認してください。")
+    if off.exists() and not off.is_dir():
+        log("退避先 mods.off はファイルです。中身を確認してください。")
         return False
-    live.rename(off)
-    log(f"MOD を外しました: {live.name} -> {off.name}（元のプロファイルで遊べます）")
+    _clear_autostart(live)
+    try:
+        if off.is_dir():
+            _merge_into(live, off, prefer_src=True)
+            log("MOD を外しました（既存の mods.off にまとめました。元のプロファイルで遊べます）")
+        else:
+            live.rename(off)
+            log(f"MOD を外しました: {live.name} -> {off.name}（元のプロファイルで遊べます）")
+    except OSError as e:
+        log(f"MOD を外せませんでした（ゲームを終了してからもう一度: {e}）")
+        return False
     return True
 
 
@@ -233,9 +283,17 @@ def enable(install: GameInstall, log=print) -> bool:
     if not off.is_dir():
         log("退避された MOD はありません。")
         return False
-    if live.exists():
-        log("mods が既にあります。中身を確認してください。")
+    try:
+        if live.is_dir():
+            _merge_into(off, live, prefer_src=False)
+            log(f"MOD を戻しました（既存の {live.name} にまとめました）")
+        elif live.exists():
+            log("mods はファイルです。中身を確認してください。")
+            return False
+        else:
+            off.rename(live)
+            log(f"MOD を戻しました: {off.name} -> {live.name}")
+    except OSError as e:
+        log(f"MOD を戻せませんでした（ゲームを終了してからもう一度: {e}）")
         return False
-    off.rename(live)
-    log(f"MOD を戻しました: {off.name} -> {live.name}")
     return True

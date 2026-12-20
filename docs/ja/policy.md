@@ -190,8 +190,9 @@ UI に項目があることと、その設定が実際に効くことは別な�
 ./play.sh mod on      # 戻す（AI で遊ぶときは必ず戻す）
 ```
 
-ランチャーでは「通常プレイ（MOD なし）」＋「**MOD を外して起動（元のセーブで遊ぶ）**」にチェック。
-AI 観戦を選ぶと、外していた MOD は自動で戻します。
+ランチャーで「通常プレイ（MOD なし）」を選ぶと、起動時に MOD を外し（`mods/` → `mods.off/`）、
+`SpireMentor.conf` の `auto_start` を false・`mentor.txt` を削除してからゲームを起動します。
+AI 観戦・Mentor 観戦を選ぶと、外していた MOD は自動で戻します（ゲーム終了時はまた外します）。
 
 > 版を v0.114.0 に切り替えているため、初回起動時にゲームがセーブを移行する場合があります。
 > 切り替え前の丸ごとの控えは `%APPDATA%\SlayTheSpire2.backup-20261126-124816`。
@@ -203,11 +204,11 @@ AI に操作させずに自分で遊ぶときは、次のどれか。
 | 方法 | 手順 |
 |---|---|
 | **ゲームを Steam から起動** | ライブラリから起動するだけ。`SpireMentor.conf` の `auto_start` が false なら AI は動かない |
-| **ランチャーの「通常プレイ（MOD なし）」** | 押すと AI を止めて（サーバ停止・`auto_start` を false・`mentor.txt` 削除）からゲームを起動する |
-| **CLI** | `./play.sh launch --safe-mode` のあと、Steam から起動 |
+| **ランチャーの「通常プレイ（MOD なし）」** | 押すと AI を止めて MOD を外し（サーバ停止・`auto_start` を false・`mentor.txt` 削除・`mods/` → `mods.off/`）からゲームを起動する |
+| **CLI** | `./play.sh launch --safe-mode` のあと、Steam から起動（同じく MOD を外す） |
 
-MOD 自体を外したい場合は、ゲームの「設定 → Modding」で個別に無効化するか、`mods/` から外す
-（戻すときは `python -m local mod install`）。
+MOD を個別に外したい場合は、ゲームの「設定 → Modding」で無効化するか、`mods/` から外す
+（戻すときは `./play.sh mod on` か AI 観戦の起動）。
 
 ---
 
@@ -251,7 +252,7 @@ MOD 自体を外したい場合は、ゲームの「設定 → Modding」で個�
   - CLI も、推論サーバが応答していれば「前のセッションが動いています。止めてから起動します。」と出して停止
 - 実行ログをそのまま GUI に流す（`-u` 相当のストリーミング）
 - キャラ一覧はゲーム版に合わせて動的（`local mentor --choices`）
-- 「通常プレイ」は **safe mode**（AI 停止＋自動開始オフ）を通してから起動
+- 「通常プレイ」は **safe mode**（AI 停止＋自動開始オフ）に加え、MOD フォルダも外してから起動
 - 技術スタックを **PowerShell + WinForms → Python 3 + Tk** に変更（Windows 標準の Python で動く。
   文字コード・引数クォート・ウィンドウ操作の不安定さを避けるため）
 

@@ -280,6 +280,11 @@ def run_once_mentor(install, runs_in_session: int = 1, *, timeout: float = 1800.
     rows: list[dict] = []
     started = time.time()
     started_iso = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    from . import mod as _mod
+    if (install.path / "mods.off").is_dir():
+        if not _mod.enable(install, log=log):
+            log("  MOD を戻せませんでした")
+            return []
     flag = _mentor_flag(install)
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text("1", encoding="utf-8")
@@ -323,6 +328,7 @@ def run_once_mentor(install, runs_in_session: int = 1, *, timeout: float = 1800.
         _kill_game(log=log)
         flag.unlink(missing_ok=True)
         _set_spire_autostart(install, False, runs_in_session)
+        _mod.disable(install, log=log)
         # 終わったランをサーバのログから拾う
         try:
             if log_path.is_file():

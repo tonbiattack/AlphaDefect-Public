@@ -620,10 +620,11 @@ def cmd_launch(a) -> int:
     if a.stop:
         return L.stop_server()
     if a.safe_mode:
-        # 「MOD なしで普通に遊ぶ」ための後片付け: AI を止め、自動開始の設定も戻す
+        # 「MOD なしで普通に遊ぶ」ための後片付け: AI を止め、自動開始の設定も戻し、MOD も外す
         import subprocess
 
         from . import measure as M
+        from . import mod as _mod
         from . import steam as _steam
 
         L.stop_server(log=lambda *_args, **_kw: None)
@@ -637,10 +638,14 @@ def cmd_launch(a) -> int:
                 M._mentor_flag(install).unlink(missing_ok=True)
             except OSError:
                 pass
+            _mod.disable(install)
         for pattern in ("local mentor", "local autopilot"):
             subprocess.run(["pkill", "-9", "-f", pattern], check=False)
-        print("AI を止めました（サーバ停止・autopilot 無効・Mentor フラグ削除）。"
-              "Steam から起動すれば普通に遊べます。")
+        if install is not None and (install.path / "mods").is_dir():
+            print("AI を止めました。ただし MOD フォルダを外せませんでした"
+                  "（ゲームを終了してからもう一度試してください）。")
+        else:
+            print("AI を止め、MOD も外しました。Steam から起動すれば普通に（元のセーブで）遊べます。")
         return 0
     if (a.pause or a.resume or a.set_speed is not None or a.step or a.manual or a.handover
             or a.ai_return):
@@ -684,6 +689,7 @@ def _start_mentor(character: str, ascension: int, seed, runs: int, launch: bool,
 
     from . import measure as M
     from . import mentorcfg as MC
+    from . import mod as _mod
     from . import paths
     from . import steam as _steam
 
@@ -691,7 +697,15 @@ def _start_mentor(character: str, ascension: int, seed, runs: int, launch: bool,
     if install is None:
         print("ゲームが見つかりません（Steam のインストール先を確認してください）。")
         return 1
+    off = install.path / "mods.off"
     spire = install.path / "mods" / "SpireMentor" / "SpireMentor.conf"
+    spire_off = off / "SpireMentor" / "SpireMentor.conf"
+    # 通常プレイで退避した MOD がある場合は戻してから mentor を起動する。
+    if off.is_dir() and (spire.is_file() or spire_off.is_file()):
+        if not _mod.enable(install):
+            print("MOD を戻せませんでした（ゲームを終了してからもう一度試してください）。")
+            return 1
+        spire = install.path / "mods" / "SpireMentor" / "SpireMentor.conf"
     if not spire.is_file():
         print("spire-mentor が入っていません（docs/ja/oss-operation-layer.md の手順で導入してください）。")
         return 1
@@ -764,6 +778,17 @@ def _start_mentor(character: str, ascension: int, seed, runs: int, launch: bool,
             os.killpg(os.getpgid(server_proc.pid), 15)
         except (ProcessLookupError, PermissionError, OSError):
             pass
+        # AI が終わったら自動開始を消し、MOD も外して通常起動に戻せるようにする。
+        try:
+            M._set_spire_autostart(install, False, max(1, runs))
+        except (LocalError, OSError):
+            pass
+        try:
+            flag.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if not L.game_running():
+            _mod.disable(install)
     return 0
 
 
